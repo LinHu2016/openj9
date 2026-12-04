@@ -164,6 +164,12 @@ public:
 	virtual UDATA getFreeMemorySize() = 0;
 	
 	/**
+	 * Recompute the free memory in the non-empty regions owned by the context from the region memory pools.  Must be called by the collector, with
+	 * exclusive access, after any phase that allocates into, sweeps, compacts or recycles regions and before the free memory of the context is read.
+	 */
+	virtual void recalculateFreeMemorySize() = 0;
+
+	/**
 	 * Return the number of free (empty) regions currently managed by the context.   This value is always accurate (that is, there is no time when it becomes
 	 * out of sync with the actual number of regions managed by the context).
 	 * 

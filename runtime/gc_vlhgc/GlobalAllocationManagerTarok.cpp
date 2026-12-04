@@ -322,6 +322,14 @@ MM_GlobalAllocationManagerTarok::getFregmentedSize()
 	return freeMemory;
 }
 
+void
+MM_GlobalAllocationManagerTarok::recalculateFreeMemorySize()
+{
+	for (UDATA i = 0; i < _managedAllocationContextCount; i++) {
+		((MM_AllocationContextTarok *)_managedAllocationContexts[i])->recalculateFreeMemorySize();
+	}
+}
+
 UDATA
 MM_GlobalAllocationManagerTarok::getFreeRegionCount()
 {
