@@ -190,6 +190,12 @@ public:
 	{
 		return _freeMemorySize;
 	}
+
+	/**
+	 * @See MM_AllocationContextTarok::recalculateFreeMemorySize
+	 */
+	virtual void recalculateFreeMemorySize();
+
 	/**
 	 * Return the number of free (empty) regions currently managed by the context.   This value is always accurate (that is, there is no time when it becomes
 	 * out of sync with the actual number of regions managed by the context).
@@ -507,6 +513,13 @@ private:
 	 * @param foreignCount[in/out] The number of regions owned by the receiver which are NOT bound to the node in which the receiver logically operates
 	 */
 	void accountForRegionLocation(MM_HeapRegionDescriptorVLHGC *region, UDATA *localCount, UDATA *foreignCount);
+
+	/**
+	 * Sum the free memory (excluding dark matter) in the memory pools of all regions in the given list.
+	 * @param list[in] The list of regions to sum
+	 * @return The free memory in bytes
+	 */
+	UDATA sumFreeMemoryInList(MM_RegionListTarok *list);
 
 	/**
 	 * A helper counts the regions in a specific region list and differentiates between node-local and node-foreign regions
