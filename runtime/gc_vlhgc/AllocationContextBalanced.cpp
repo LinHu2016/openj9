@@ -32,6 +32,7 @@
 
 #include "AllocateDescription.hpp"
 #include "AllocationContextTarok.hpp"
+#include "AtomicOperations.hpp"
 #include "CardTable.hpp"
 #include "EnvironmentBase.hpp"
 #include "EnvironmentVLHGC.hpp"
@@ -125,8 +126,6 @@ MM_AllocationContextBalanced::flushInternal(MM_EnvironmentBase *env)
 	if (NULL != _allocationRegion){
 		MM_MemoryPool *pool = _allocationRegion->getMemoryPool();
 		Assert_MM_true(NULL != pool);
-//		UDATA allocatableBytes = pool->getActualFreeMemorySize();
-//		_freeMemorySize -= allocatableBytes;
 		_flushedRegions.insertRegion(_allocationRegion);
 		_allocationRegion = NULL;
 		Trc_MM_AllocationContextBalanced_flushInternal_clearAllocationRegion(env->getLanguageVMThread(), this);
@@ -138,8 +137,6 @@ MM_AllocationContextBalanced::flushInternal(MM_EnvironmentBase *env)
 		_nonFullRegions.removeRegion(walk);
 		MM_MemoryPool *pool = walk->getMemoryPool();
 		Assert_MM_true(NULL != pool);
-//		UDATA allocatableBytes = pool->getActualFreeMemorySize();
-//		_freeMemorySize -= allocatableBytes;
 		_flushedRegions.insertRegion(walk);
 		walk = next;
 	}
@@ -156,7 +153,6 @@ MM_AllocationContextBalanced::flushInternal(MM_EnvironmentBase *env)
 		walk = next;
 	}
 	_cachedReplenishPoint = this;
-//	Assert_MM_true(0 == _freeMemorySize);
 }
 
 void
@@ -205,7 +201,6 @@ MM_AllocationContextBalanced::lockedAllocateTLH(MM_EnvironmentBase *env, MM_Allo
 			/* this region isn't useful so remove it from our list for consideration and add it to our discard list (it is still owned, so its free memory stays counted in _freeMemorySize) */
 			Assert_MM_true(spaceAfter < memoryPool->getMinimumFreeEntrySize());
 			Assert_MM_true(spaceBefore == spaceAfter);
-//			_freeMemorySize -= spaceBefore;
 			_discardRegionList.insertRegion(_allocationRegion);
 			_allocationRegion = NULL;
 			Trc_MM_AllocationContextBalanced_lockedAllocateTLH_clearAllocationRegion(env->getLanguageVMThread(), this);
@@ -231,7 +226,6 @@ MM_AllocationContextBalanced::lockedAllocateTLH(MM_EnvironmentBase *env, MM_Allo
 				/* this region isn't useful so remove it from our list for consideration and add it to our discard list (it is still owned, so its free memory stays counted in _freeMemorySize) */
 				Assert_MM_true(spaceAfter < memoryPool->getMinimumFreeEntrySize());
 				Assert_MM_true(spaceBefore == spaceAfter);
-//				_freeMemorySize -= spaceBefore;
 				_discardRegionList.insertRegion(region);
 			} else {
 				Assert_MM_true(spaceBefore > spaceAfter);
@@ -445,10 +439,8 @@ MM_AllocationContextBalanced::internalCollectorAcquireRegion(MM_EnvironmentBase 
 	if (NULL != region) {
 		Assert_MM_true(NULL == _nonFullRegions.peekFirstRegion());
 		Assert_MM_true(region == _allocationRegion);
-//		UDATA regionSize = _heapRegionManager->getRegionSize();
-//		_freeMemorySize -= regionSize;
 		/* the region moves straight to the flushed list but is still owned, so its free memory stays counted in _freeMemorySize.
-		 * The collector then consumes it without updating _freeMemorySize, which is brought back in sync by recalculateFreeMemorySize() at the end of the GC.
+		 * The collector then reports what it consumes through decreaseOwnedFreeMemorySize().
 		 */
 
 		_allocationRegion = NULL;
@@ -876,35 +868,16 @@ MM_AllocationContextBalanced::getFreeMemorySize()
 	return _freeMemorySize + (freeRegions * regionSize);
 }
 
-UDATA
-MM_AllocationContextBalanced::sumFreeMemoryInList(MM_RegionListTarok *list)
+void
+MM_AllocationContextBalanced::decreaseOwnedFreeMemorySize(UDATA bytes)
 {
-	UDATA freeMemory = 0;
-	MM_HeapRegionDescriptorVLHGC *region = list->peekFirstRegion();
-	while (NULL != region) {
-		MM_MemoryPool *pool = region->getMemoryPool();
-		Assert_MM_true(NULL != pool);
-		freeMemory += pool->getActualFreeMemorySize();
-		region = list->peekRegionAfter(region);
-	}
-	return freeMemory;
+	MM_AtomicOperations::subtract(&_freeMemorySize, bytes);
 }
 
 void
-MM_AllocationContextBalanced::recalculateFreeMemorySize()
+MM_AllocationContextBalanced::increaseOwnedFreeMemorySize(UDATA bytes)
 {
-	UDATA freeMemory = 0;
-	lockCommon();
-	if (NULL != _allocationRegion) {
-		MM_MemoryPool *pool = _allocationRegion->getMemoryPool();
-		Assert_MM_true(NULL != pool);
-		freeMemory += pool->getActualFreeMemorySize();
-	}
-	freeMemory += sumFreeMemoryInList(&_nonFullRegions);
-	freeMemory += sumFreeMemoryInList(&_discardRegionList);
-	freeMemory += sumFreeMemoryInList(&_flushedRegions);
-	_freeMemorySize = freeMemory;
-	unlockCommon();
+	MM_AtomicOperations::add(&_freeMemorySize, bytes);
 }
 
 UDATA
@@ -1066,7 +1039,8 @@ MM_AllocationContextBalanced::internalReplenishActiveRegion(MM_EnvironmentBase *
 			Trc_MM_AllocationContextBalanced_internalReplenishActiveRegion_convertedFreeRegion(env->getLanguageVMThread(), newRegion, regionSize);
 			_allocationRegion = newRegion;
 			Trc_MM_AllocationContextBalanced_internalReplenishActiveRegion_setAllocationRegion(env->getLanguageVMThread(), this, newRegion);
-			_freeMemorySize += newRegion->getMemoryPool()->getActualFreeMemorySize();
+			/* atomic since the collector may concurrently adjust the value without holding the context lock */
+			MM_AtomicOperations::add(&_freeMemorySize, newRegion->getMemoryPool()->getActualFreeMemorySize());
 		}
 	}
 	

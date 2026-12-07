@@ -1192,9 +1192,6 @@ MM_IncrementalGenerationalGC::runGlobalGarbageCollection(MM_EnvironmentVLHGC *en
 
 	_extensions->globalVLHGCStats._heapSizingData.readyToResizeAtGlobalEnd = true;
 
-	/* The sweep and compact above changed region free memory without updating the contexts, rebuild it before heap resize reads it */
-	((MM_GlobalAllocationManagerTarok *)_extensions->globalAllocationManager)->recalculateFreeMemorySize();
-
 	if (attemptHeapResize(env, allocDescription)) {
 		/* Check was it successful contraction */
 		if (env->_cycleState->_activeSubSpace->wasContractedThisGC(_extensions->globalVLHGCStats.gcCount)) {
@@ -1290,10 +1287,6 @@ MM_IncrementalGenerationalGC::preProcessPGCUsingCopyForward(MM_EnvironmentVLHGC 
 	PORT_ACCESS_FROM_ENVIRONMENT(env);
 	MM_CycleStateVLHGC *cycleState = static_cast<MM_CycleStateVLHGC*>(env->_cycleState);
 
-	/* The global sweep that may have just run before this PGC, and the previous GC's collector phases, change region free memory without updating
-	 * the contexts, so rebuild it before it is used for survivor and heap sizing decisions */
-	((MM_GlobalAllocationManagerTarok *)_extensions->globalAllocationManager)->recalculateFreeMemorySize();
-
 	/* Record stats before a copy forward */
 	UDATA freeMemoryForSurvivor = _extensions->getHeap()->getActualFreeMemorySize();
 	/*
@@ -1380,9 +1373,6 @@ MM_IncrementalGenerationalGC::postProcessPGCUsingCopyForward(MM_EnvironmentVLHGC
 	PORT_ACCESS_FROM_ENVIRONMENT(env);
 	MM_CycleStateVLHGC *cycleState = static_cast<MM_CycleStateVLHGC*>(env->_cycleState);
 
-	/* Copy forward allocated survivor memory directly from the region pools (and may have recycled regions), without updating the contexts */
-	((MM_GlobalAllocationManagerTarok *)_extensions->globalAllocationManager)->recalculateFreeMemorySize();
-
 	MM_CompactGroupPersistentStats::updateStatsAfterCopyForward(env, _extensions->compactGroupPersistentStats);
 	U_64 endTimeOfCopyForward = j9time_hires_clock();
 
@@ -1434,9 +1424,6 @@ MM_IncrementalGenerationalGC::postProcessPGCUsingCopyForward(MM_EnvironmentVLHGC
 	UDATA reclaimableRegions = 0;
 	_reclaimDelegate.estimateReclaimableRegions(env, _schedulingDelegate.getAverageEmptinessOfCopyForwardedRegions(), &reclaimableRegions, &defragmentReclaimableRegions);
 	_schedulingDelegate.partialGarbageCollectCompleted(env, reclaimableRegions, defragmentReclaimableRegions);
-
-	/* Compaction and sweep above changed region free memory without updating the contexts.  This is the last change before heap resize reads it */
-	((MM_GlobalAllocationManagerTarok *)_extensions->globalAllocationManager)->recalculateFreeMemorySize();
 
 	Assert_MM_false(_workPacketsForGlobalGC->getOverflowFlag());
 	Assert_MM_false(_workPacketsForPartialGC->getOverflowFlag());
@@ -1540,6 +1527,12 @@ MM_IncrementalGenerationalGC::incrementRegionAges(MM_EnvironmentVLHGC *env, bool
 					}
 					region->_allocateData._owningContext = commonContext;
 					owner->migrateRegionToAllocationContext(region, commonContext);
+					if (region->containsObjects()) {
+						/* the free memory of the region moves with it */
+						uintptr_t freeMemory = region->getMemoryPool()->getActualFreeMemorySize();
+						owner->decreaseOwnedFreeMemorySize(freeMemory);
+						commonContext->increaseOwnedFreeMemorySize(freeMemory);
+					}
 				}
 			}
 
@@ -1595,6 +1588,10 @@ MM_IncrementalGenerationalGC::setRegionAgesToMax(MM_EnvironmentVLHGC *env)
 				}
 				region->_allocateData._owningContext = commonContext;
 				owner->migrateRegionToAllocationContext(region, commonContext);
+				/* the free memory of the region moves with it */
+				uintptr_t freeMemory = region->getMemoryPool()->getActualFreeMemorySize();
+				owner->decreaseOwnedFreeMemorySize(freeMemory);
+				commonContext->increaseOwnedFreeMemorySize(freeMemory);
 			}
 		} else if (region->isArrayletLeaf()) {
 			/* adjust age for arraylet leaves */
@@ -2178,7 +2175,7 @@ MM_IncrementalGenerationalGC::exportStats(MM_EnvironmentVLHGC *env, MM_Collectio
 
 					/* Eden region containing objects, its age must be equal to zero */
 					if (0 == region->getAge()) {
-						UDATA size = actualFreeSize;
+						UDATA size = memoryPool->getActualFreeMemorySize();
 						stats->_edenFreeHeapSize += size;
 						usedMemory = regionSize - size;
 						allocateEdenTotal += regionSize;

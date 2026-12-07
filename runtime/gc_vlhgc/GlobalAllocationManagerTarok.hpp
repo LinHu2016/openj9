@@ -85,13 +85,6 @@ public:
 	UDATA getFregmentedSize();
 
 	/**
-	 * Recompute the free memory of every context under the receiver from its region memory pools.  Must be called with exclusive access after
-	 * any collector phase which allocates into, sweeps, compacts or recycles regions, and before the free memory is read.
-	 * @see MM_AllocationContextTarok::recalculateFreeMemorySize
-	 */
-	void recalculateFreeMemorySize();
-
-	/**
 	 * @return The approximate free memory size of all the regions managed by the contexts under the receiver
 	 */
 	UDATA getApproximateFreeMemorySize();

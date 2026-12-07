@@ -1055,6 +1055,17 @@ protected:
 	 */
 	MMINLINE MM_AllocationContextTarok *getPreferredAllocationContext(MM_AllocationContextTarok *suggestedContext, J9Object *objectPtr);
 
+	/**
+	 * Report to the owning context the change in the free memory of a region's pool which was caused by a collector allocation (or by any pool operation which
+	 * may consume free memory, such as aligning the allocation pointer or dropping a free entry too small to keep).  The caller must have exclusive use of the
+	 * region's pool (i.e. hold the lock of the sublist or free memory candidate list the region is in), or be running single threaded.
+	 *
+	 * @param[in] region the region whose pool was used
+	 * @param[in] freeBefore the actual free memory of the pool (in bytes) before the pool operation
+	 * @param[in] freeAfter the actual free memory of the pool (in bytes) after the pool operation
+	 */
+	MMINLINE void reportPoolFreeMemoryChange(MM_HeapRegionDescriptorVLHGC *region, uintptr_t freeBefore, uintptr_t freeAfter);
+
 public:
 
 	static MM_CopyForwardScheme *newInstance(MM_EnvironmentVLHGC *env, MM_HeapRegionManager *manager);

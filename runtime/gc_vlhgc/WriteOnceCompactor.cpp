@@ -1988,6 +1988,11 @@ MM_WriteOnceCompactor::recycleFreeRegionsAndFixFreeLists(MM_EnvironmentVLHGC *en
 			Assert_MM_true(NULL != regionPool);
 			Assert_MM_true(region->isCommitted());
 			void *currentFreeBase = region->_compactData._compactDestination;
+			/* the free memory of the region was accounted to the context which owned it before compaction selected it as a destination (if any), so take it out of there.
+			 * The new amount is added to the current owning context below, or not at all if the region is recycled.
+			 */
+			MM_AllocationContextTarok *accountedContext = (NULL != region->_compactData._previousContext) ? region->_compactData._previousContext : region->_allocateData._owningContext;
+			accountedContext->decreaseOwnedFreeMemorySize(regionPool->getActualFreeMemorySize());
 			regionPool->reset(MM_MemoryPool::forCompact);
 
 			if (region->getLowAddress() == currentFreeBase) {
@@ -2016,6 +2021,7 @@ MM_WriteOnceCompactor::recycleFreeRegionsAndFixFreeLists(MM_EnvironmentVLHGC *en
 					regionPool->abandonHeapChunk(currentFreeBase, byteAfterFreeEntry);
 					regionPool->updateMemoryPoolStatistics(env, 0, 0, 0);
 				}
+				region->_allocateData._owningContext->increaseOwnedFreeMemorySize(regionPool->getActualFreeMemorySize());
 			}
 		}
 	}

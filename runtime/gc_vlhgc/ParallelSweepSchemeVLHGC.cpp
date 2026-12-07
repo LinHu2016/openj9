@@ -33,6 +33,7 @@
 #include "ParallelSweepSchemeVLHGC.hpp"
 
 #include "AllocateDescription.hpp"
+#include "AllocationContextTarok.hpp"
 #include "Bits.hpp"
 #include "CardTable.hpp"
 #include "Debug.hpp"
@@ -845,6 +846,9 @@ MM_ParallelSweepSchemeVLHGC::flushAllFinalChunks(MM_EnvironmentBase *env)
 				sweepPoolManager->flushFinalChunk(env, memoryPool);
 				sweepPoolManager->connectFinalChunk(env, memoryPool);
 
+				/* the sweep of the region is complete, so give its free memory back to its context */
+				region->_allocateData._owningContext->increaseOwnedFreeMemorySize(memoryPool->getActualFreeMemorySize());
+
 				/* clear card table if empty */
 				if (region->getSize() == memoryPool->getActualFreeMemorySize()) {
 					void *low = region->getLowAddress();
@@ -875,7 +879,10 @@ MM_ParallelSweepSchemeVLHGC::internalSweep(MM_EnvironmentVLHGC *env)
 		MM_HeapRegionDescriptorVLHGC *region = NULL;
 		while (NULL != (region = regionIterator.nextRegion())) {
 			if (!region->_sweepData._alreadySwept && region->hasValidMarkMap()) {
-				region->getMemoryPool()->reset(MM_MemoryPool::forSweep);
+				MM_MemoryPool *memoryPool = region->getMemoryPool();
+				/* the sweep rebuilds the free memory of the region, so take the old amount out of its context (flushAllFinalChunks() adds the new amount back) */
+				region->_allocateData._owningContext->decreaseOwnedFreeMemorySize(memoryPool->getActualFreeMemorySize());
+				memoryPool->reset(MM_MemoryPool::forSweep);
 			}
 		}
 
@@ -1034,6 +1041,8 @@ MM_ParallelSweepSchemeVLHGC::recycleFreeRegions(MM_EnvironmentVLHGC *env)
 			if (region->getSize() == regionPool->getActualFreeMemorySize()) {
 				Assert_MM_true(NULL == region->_allocateData.getSpine());
 				Assert_MM_true(NULL == region->_allocateData.getNextArrayletLeafRegion());
+				/* the region leaves the non-empty regions of its context, and is counted as an empty region from now on */
+				region->_allocateData._owningContext->decreaseOwnedFreeMemorySize(regionPool->getActualFreeMemorySize());
 				region->getSubSpace()->recycleRegion(env, region);
 			}
 		}

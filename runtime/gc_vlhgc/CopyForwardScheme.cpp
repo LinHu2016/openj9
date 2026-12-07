@@ -413,6 +413,16 @@ MM_CopyForwardScheme::getPreferredAllocationContext(MM_AllocationContextTarok *s
 }
 
 void
+MM_CopyForwardScheme::reportPoolFreeMemoryChange(MM_HeapRegionDescriptorVLHGC *region, uintptr_t freeBefore, uintptr_t freeAfter)
+{
+	if (freeBefore > freeAfter) {
+		region->_allocateData._owningContext->decreaseOwnedFreeMemorySize(freeBefore - freeAfter);
+	} else if (freeAfter > freeBefore) {
+		region->_allocateData._owningContext->increaseOwnedFreeMemorySize(freeAfter - freeBefore);
+	}
+}
+
+void
 MM_CopyForwardScheme::raiseAbortFlag(MM_EnvironmentVLHGC *env)
 {
 	if (!_abortFlag) {
@@ -564,7 +574,9 @@ MM_CopyForwardScheme::postProcessRegions(MM_EnvironmentVLHGC *env)
 			if (region->isFreshSurvivorRegion()) {
 				survivorSetRegionCount += 1;
 			} else {
+				uintptr_t freeBefore = pool->getActualFreeMemorySize();
 				((MM_MemoryPoolAddressOrderedList *)pool)->resetFirstUnalignedFreeEntry();
+				reportPoolFreeMemoryChange(region, freeBefore, pool->getActualFreeMemorySize());
 			}
 
 			/* store back the remaining memory in the pool as free memory */
@@ -573,6 +585,8 @@ MM_CopyForwardScheme::postProcessRegions(MM_EnvironmentVLHGC *env)
 				/* Collector converted this region from FREE/IDLE to ADDRESS_ORDERED, but never ended up using it
 				 * (for example allocated some space but lost on forwarding the object). Converting it back to free
 				 */
+				/* the region leaves the non-empty regions of its context, and is counted as an empty region from now on */
+				region->_allocateData._owningContext->decreaseOwnedFreeMemorySize(pool->getActualFreeMemorySize());
 				pool->reset(MM_MemoryPool::any);
 				region->getSubSpace()->recycleRegion(env, region);
 			}
@@ -598,6 +612,8 @@ MM_CopyForwardScheme::postProcessRegions(MM_EnvironmentVLHGC *env)
 				region->_sweepData._alreadySwept = false;
 				region->_reclaimData._shouldReclaim = true;
 			} else {
+				/* the region leaves the non-empty regions of its context, and is counted as an empty region from now on */
+				region->_allocateData._owningContext->decreaseOwnedFreeMemorySize(pool->getActualFreeMemorySize());
 				pool->reset(MM_MemoryPool::any);
 				region->getSubSpace()->recycleRegion(env, region);
 			}
@@ -888,7 +904,9 @@ MM_CopyForwardScheme::reserveMemoryForObject(MM_EnvironmentVLHGC *env, uintptr_t
 	while ((NULL == result) && (NULL != region)) {
 		MM_MemoryPool *memoryPool = region->getMemoryPool();
 		Assert_MM_true(NULL != memoryPool);
+		uintptr_t freeBefore = memoryPool->getActualFreeMemorySize();
 		result = memoryPool->collectorAllocate(env, &allocDescription, false);
+		reportPoolFreeMemoryChange(region, freeBefore, memoryPool->getActualFreeMemorySize());
 		if (NULL != result) {
 			break;
 		}
@@ -906,8 +924,10 @@ MM_CopyForwardScheme::reserveMemoryForObject(MM_EnvironmentVLHGC *env, uintptr_t
 			MM_MemoryPool *memoryPool = region->getMemoryPool();
 			Assert_MM_true(NULL != memoryPool);
 
+			uintptr_t freeBefore = memoryPool->getActualFreeMemorySize();
 			((MM_MemoryPoolAddressOrderedList *)memoryPool)->initialFirstUnalignedFreeEntry();
 			result = memoryPool->collectorAllocate(env, &allocDescription, false);
+			reportPoolFreeMemoryChange(region, freeBefore, memoryPool->getActualFreeMemorySize());
 
 			if (NULL !=  result) {
 				resultRegion = region;
@@ -935,6 +955,8 @@ MM_CopyForwardScheme::reserveMemoryForObject(MM_EnvironmentVLHGC *env, uintptr_t
 			Assert_MM_true(NULL != memoryPool);
 			result = memoryPool->collectorAllocate(env, &allocDescription, false);
 			Assert_MM_true(NULL != result);  /* This should not have failed at this point */
+			/* the context accounted the whole (empty) region when it handed it out */
+			reportPoolFreeMemoryChange(region, region->getSize(), memoryPool->getActualFreeMemorySize());
 		}
 	}
 
@@ -984,7 +1006,9 @@ MM_CopyForwardScheme::reserveMemoryForCache(MM_EnvironmentVLHGC *env, uintptr_t 
 		
 		void *tlhBase = NULL;
 		void *tlhTop = NULL;
+		uintptr_t freeBefore = memoryPool->getActualFreeMemorySize();
 		result = (NULL != memoryPool->collectorAllocateTLH(env, &allocDescription, maxCacheSize, tlhBase, tlhTop, false));
+		reportPoolFreeMemoryChange(region, freeBefore, memoryPool->getActualFreeMemorySize());
 
 		MM_HeapRegionDescriptorVLHGC *next = region->_copyForwardData._nextRegion;
 		if (result) {
@@ -1010,8 +1034,10 @@ MM_CopyForwardScheme::reserveMemoryForCache(MM_EnvironmentVLHGC *env, uintptr_t 
 
 			void *tlhBase = NULL;
 			void *tlhTop = NULL;
+			uintptr_t freeBefore = memoryPool->getActualFreeMemorySize();
 			((MM_MemoryPoolAddressOrderedList *)memoryPool)->initialFirstUnalignedFreeEntry();
 			result = (NULL != memoryPool->collectorAllocateTLH(env, &allocDescription, maxCacheSize, tlhBase, tlhTop, false));
+			reportPoolFreeMemoryChange(region, freeBefore, memoryPool->getActualFreeMemorySize());
 			if (result) {
 				*addrBase = tlhBase;
 				*addrTop = tlhTop;
@@ -1045,6 +1071,8 @@ MM_CopyForwardScheme::reserveMemoryForCache(MM_EnvironmentVLHGC *env, uintptr_t 
 			result = (NULL != memoryPool->collectorAllocateTLH(env, &allocDescription, maxCacheSize, tlhBase, tlhTop, false));
 
 			Assert_MM_true(result);  /* This should not have failed at this point */
+			/* the context accounted the whole (empty) region when it handed it out */
+			reportPoolFreeMemoryChange(region, region->getSize(), memoryPool->getActualFreeMemorySize());
 
 			*addrBase = tlhBase;
 			*addrTop = tlhTop;

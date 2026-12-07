@@ -33,6 +33,7 @@
 #include "j9cfg.h"
 #include "modronopt.h"
 
+#include "AllocationContextTarok.hpp"
 #include "GCExtensions.hpp"
 #include "MemoryPool.hpp"
 #include "EnvironmentVLHGC.hpp"
@@ -164,7 +165,15 @@ public:
 			/* make it a walkable hole */
 			env->_cycleState->_activeSubSpace->abandonHeapChunk(_TLHRemainderBase, _TLHRemainderTop);
 			MM_HeapRegionDescriptorVLHGC *region = (MM_HeapRegionDescriptorVLHGC*)_regionManager->tableDescriptorForAddress(_TLHRemainderBase);
-			region->getMemoryPool()->recycleHeapChunk(env, _TLHRemainderBase, _TLHRemainderTop);
+			MM_MemoryPool *pool = region->getMemoryPool();
+			uintptr_t remainderSize = getTLHRemainderSize();
+			pool->recycleHeapChunk(env, _TLHRemainderBase, _TLHRemainderTop);
+			/* The remainder was taken out of the context's free memory when the TLH was reserved.
+			 * remainderSize smaller than the minimum free entry size is not kept as free memory by the pool.
+			 */
+			if (remainderSize >= pool->getMinimumFreeEntrySize()) {
+				region->_allocateData._owningContext->increaseOwnedFreeMemorySize(remainderSize);
+			}
 			resetTLHRemainder();
 		} else {
 			Assert_MM_true(NULL == _TLHRemainderTop);

@@ -162,7 +162,24 @@ public:
 	 * @return The free memory managed by the receiver, in bytes.
 	 */
 	virtual UDATA getFreeMemorySize() = 0;
-	
+
+	/**
+	 * Atomically remove bytes from the free memory of the non-empty regions owned by the context.  Called by the collector (which allocates in
+	 * parallel, without holding the context lock) when it consumes free memory from a region owned by the context, or when a non-empty owned
+	 * region is returned to the empty (free) regions.
+	 *
+	 * @param[in] bytes the number of bytes of free memory (excluding dark matter) which are no longer free
+	 */
+	virtual void decreaseOwnedFreeMemorySize(UDATA bytes) = 0;
+
+	/**
+	 * Atomically add bytes to the free memory of the non-empty regions owned by the context.  Called by the collector when it returns memory
+	 * (excluding dark matter) to the pool of a region owned by the context.
+	 *
+	 * @param[in] bytes the number of bytes of free memory which became free
+	 */
+	virtual void increaseOwnedFreeMemorySize(UDATA bytes) = 0;
+
 	/**
 	 * Recompute the free memory in the non-empty regions owned by the context from the region memory pools.  Must be called by the collector, with
 	 * exclusive access, after any phase that allocates into, sweeps, compacts or recycles regions and before the free memory of the context is read.
